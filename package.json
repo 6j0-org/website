@@ -1,0 +1,12 @@
+{
+  "name": "6j0-org-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild mirrors.js --bundle --minify --format=esm --target=es2020 --outfile=dist/mirrors.min.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.187.0"
+  }
+}

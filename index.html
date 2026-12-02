@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#05030c" />
+  <meta name="theme-color" content="#050505" />
   <title>6j0.org</title>
   <link rel="preload" href="fonts/MontserratAlternates-Regular.woff2" as="font" type="font/woff2" crossorigin />
   <style>
@@ -18,12 +18,12 @@
     }
 
     :root {
-      --void: #05030c;
+      --void: #050505;
       --violet: #7b2ff7;
       --magenta: #f107a3;
       --cyan: #00e5ff;
       --mint: #3dffb5;
-      --dim: rgba(200, 210, 255, 0.55);
+      --dim: rgba(215, 215, 215, 0.55);
     }
 
     * { box-sizing: border-box; }
@@ -42,13 +42,13 @@
       cursor: crosshair;
     }
 
-    /* Layer 1: slow drifting aurora blobs. */
+    /* Layer 1: slow drifting grey glows, seen only if WebGL is unavailable. */
     .aurora {
       position: fixed;
       inset: -20vmax;
       z-index: 0;
-      filter: blur(80px) saturate(140%);
-      opacity: 0.55;
+      filter: blur(80px);
+      opacity: 0.18;
       pointer-events: none;
     }
     .aurora span {
@@ -59,9 +59,9 @@
       mix-blend-mode: screen;
       animation: drift 38s ease-in-out infinite alternate;
     }
-    .aurora span:nth-child(1) { background: radial-gradient(circle, var(--violet), transparent 65%); top: 10%; left: 5%; }
-    .aurora span:nth-child(2) { background: radial-gradient(circle, var(--magenta), transparent 65%); top: 40%; left: 50%; animation-duration: 46s; animation-delay: -12s; opacity: 0.6; }
-    .aurora span:nth-child(3) { background: radial-gradient(circle, var(--cyan), transparent 65%); top: 55%; left: 0%; animation-duration: 52s; animation-delay: -24s; opacity: 0.45; }
+    .aurora span:nth-child(1) { background: radial-gradient(circle, #fff, transparent 65%); top: 10%; left: 5%; }
+    .aurora span:nth-child(2) { background: radial-gradient(circle, #bbb, transparent 65%); top: 40%; left: 50%; animation-duration: 46s; animation-delay: -12s; opacity: 0.6; }
+    .aurora span:nth-child(3) { background: radial-gradient(circle, #888, transparent 65%); top: 55%; left: 0%; animation-duration: 52s; animation-delay: -24s; opacity: 0.45; }
 
     @keyframes drift {
       0%   { transform: translate(0, 0) scale(1) rotate(0deg); }
@@ -69,7 +69,7 @@
       100% { transform: translate(-10vmax, 14vmax) scale(0.9) rotate(240deg); }
     }
 
-    /* Layer 2: the particle flow field. */
+    /* Layer 2: the 3D mirror wall (mirrors.js, bundled to dist/mirrors.min.js). */
     #field {
       position: fixed;
       inset: 0;
@@ -105,7 +105,10 @@
     }
     .vignette {
       z-index: 3;
-      background: radial-gradient(ellipse at center, transparent 35%, rgba(2, 1, 8, 0.85) 100%);
+      /* A dark pool behind the text so it reads over the mesh, then darker edges. */
+      background:
+        radial-gradient(ellipse 42% 45% at center, rgba(5, 5, 5, 0.78), rgba(5, 5, 5, 0.35) 60%, transparent 100%),
+        radial-gradient(ellipse at center, transparent 35%, rgba(2, 2, 2, 0.85) 100%);
     }
 
     /* Content. */
@@ -185,41 +188,11 @@
       letter-spacing: 0.6em;
       text-transform: lowercase;
       color: var(--dim);
-      text-shadow: 0 0 12px rgba(0, 229, 255, 0.35);
+      text-shadow: 0 0 12px rgba(255, 255, 255, 0.2);
       min-height: 1.5em;
       padding-left: 0.6em; /* balance the trailing letter-spacing */
     }
 
-    .log {
-      margin: 3rem 0 0;
-      font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-      font-size: clamp(0.65rem, 1.6vw, 0.85rem);
-      color: rgba(61, 255, 181, 0.75);
-      text-shadow: 0 0 8px rgba(61, 255, 181, 0.5);
-      text-align: left;
-      line-height: 1.8;
-    }
-    /* Entries surface one by one, newest first. */
-    .log > div {
-      padding-left: 2ch;
-      text-indent: -2ch; /* hanging indent when a line wraps on narrow screens */
-      opacity: 0;
-      animation: surface 0.6s ease-out forwards;
-    }
-    .log > div:nth-child(1) { animation-delay: 2.2s; }
-    .log > div:nth-child(2) { animation-delay: 2.5s; }
-    .log > div:nth-child(3) { animation-delay: 2.8s; }
-    .log > div:nth-child(4) { animation-delay: 3.1s; }
-    .log > div:nth-child(5) { animation-delay: 3.4s; }
-    .log > div:nth-child(6) { animation-delay: 3.7s; }
-    .log > div:nth-child(7) { animation-delay: 4.0s; }
-    @keyframes surface {
-      from { opacity: 0; transform: translateX(-0.8em); filter: blur(4px); }
-      to   { opacity: 1; transform: none; filter: none; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .log > div { opacity: 1; }
-    }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -244,132 +217,12 @@
       <span class="title1" aria-hidden="true">6j0.</span><span class="title2" aria-hidden="true">6jo</span>
     </h1>
     <p class="spoken" id="spoken" data-text="six jay zero dot org">six jay zero dot org</p>
-    <div class="log" id="log">
-      <div>2026-11-16 glaze-journal: first commit.</div>
-      <div>2026-11-15 id: first commit.</div>
-      <div>2026-11-15 bored: first commit.</div>
-      <div>2026-11-11 shopping-list: first commit.</div>
-      <div>2026-11-11 game: first commit.</div>
-      <div>2026-05-22 timetracker: first commit.</div>
-      <div>2017-01-29 Online for the first time.</div>
-    </div>
   </main>
 
+  <script type="module" src="dist/mirrors.min.js"></script>
   <script>
   (() => {
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    /* ---------- Particle flow field ---------- */
-    const canvas = document.getElementById("field");
-    const ctx = canvas.getContext("2d");
-    const palette = [
-      [0, 229, 255],   // cyan
-      [123, 47, 247],  // violet
-      [241, 7, 163],   // magenta
-      [61, 255, 181],  // mint
-    ];
-    let W, H, dpr, particles = [];
-    const mouse = { x: -9999, y: -9999, active: false };
-
-    function spawn(p) {
-      p.x = Math.random() * W;
-      p.y = Math.random() * H;
-      p.life = 0;
-      p.max = 200 + Math.random() * 400;
-      p.speed = 0.4 + Math.random() * 1.2;
-      p.c = palette[(Math.random() * palette.length) | 0];
-      p.w = Math.random() < 0.08 ? 2.2 : 0.9;
-      return p;
-    }
-
-    function resize() {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      W = window.innerWidth;
-      H = window.innerHeight;
-      canvas.width = W * dpr;
-      canvas.height = H * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = "#05030c";
-      ctx.fillRect(0, 0, W, H);
-      const count = Math.min(1400, Math.floor((W * H) / 1100));
-      particles = Array.from({ length: count }, () => spawn({}));
-    }
-
-    // Cheap layered-sine "noise": smooth, swirly, and changes over time.
-    function angleAt(x, y, t) {
-      const s = 0.0018;
-      return (
-        Math.sin(x * s + t * 0.6) * 1.7 +
-        Math.cos(y * s * 1.3 - t * 0.4) * 1.7 +
-        Math.sin((x + y) * s * 0.7 + t * 0.25) * 1.2
-      );
-    }
-
-    let t = 0;
-    function frame() {
-      t += 0.0035;
-      // Fade the previous frame to leave trails.
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "rgba(5, 3, 12, 0.07)";
-      ctx.fillRect(0, 0, W, H);
-      ctx.globalCompositeOperation = "lighter";
-
-      for (const p of particles) {
-        let a = angleAt(p.x, p.y, t);
-        let vx = Math.cos(a) * p.speed;
-        let vy = Math.sin(a) * p.speed;
-
-        // The cursor is a small gravity well that bends the currents.
-        if (mouse.active) {
-          const dx = mouse.x - p.x, dy = mouse.y - p.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < 40000) {
-            const f = (1 - d2 / 40000) * 2.2;
-            const d = Math.sqrt(d2) || 1;
-            // Orbit (perpendicular) plus a little pull.
-            vx += (-dy / d) * f + (dx / d) * f * 0.3;
-            vy += (dx / d) * f + (dy / d) * f * 0.3;
-          }
-        }
-
-        const nx = p.x + vx, ny = p.y + vy;
-        p.life++;
-        const k = p.life / p.max;
-        const alpha = Math.sin(Math.PI * k) * 0.55;
-        ctx.strokeStyle = `rgba(${p.c[0]},${p.c[1]},${p.c[2]},${alpha})`;
-        ctx.lineWidth = p.w;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(nx, ny);
-        ctx.stroke();
-        p.x = nx; p.y = ny;
-
-        if (p.life > p.max || p.x < -10 || p.x > W + 10 || p.y < -10 || p.y > H + 10) spawn(p);
-      }
-      requestAnimationFrame(frame);
-    }
-
-    resize();
-    window.addEventListener("resize", resize);
-    window.addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; });
-    window.addEventListener("pointerleave", () => { mouse.active = false; });
-    document.addEventListener("mouseout", e => { if (!e.relatedTarget) mouse.active = false; });
-
-    if (reduced) {
-      // One still, settled frame instead of motion.
-      for (let i = 0; i < 160; i++) {
-        ctx.globalCompositeOperation = "lighter";
-        for (const p of particles) {
-          const a = angleAt(p.x, p.y, 0);
-          const nx = p.x + Math.cos(a) * p.speed, ny = p.y + Math.sin(a) * p.speed;
-          ctx.strokeStyle = `rgba(${p.c[0]},${p.c[1]},${p.c[2]},0.05)`;
-          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(nx, ny); ctx.stroke();
-          p.x = nx; p.y = ny;
-        }
-      }
-    } else {
-      requestAnimationFrame(frame);
-    }
 
     /* ---------- Text decryption effect ---------- */
     const glyphs = "6j0.oØ∆◊░▒▓/\\|<>_-=+*#%&$@01";
