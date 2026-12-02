@@ -7,7 +7,8 @@ pieces of the logo as they tilt into line with it.
 
 | Path | What it is |
 |---|---|
-| `index.html` | The page: logo, text, styles, and the small text and glitch effects. |
+| `index.html` | The page: logo, text, chat prompt, styles, and the small text and glitch effects. |
+| `chat.yaml` | What the chat prompt understands and answers. `build-chat.mjs` checks it and writes `dist/chat.json`. |
 | `mirrors.js` | The 3D mirror wall (three.js). esbuild bundles it, with the parts of three.js it uses, into `dist/mirrors.min.js`. |
 | `fonts/` | Montserrat Alternates Regular, subset to Latin, and its SIL Open Font License. |
 | `nginx.conf` | The nginx server block used in the container image. |
@@ -21,8 +22,8 @@ pieces of the logo as they tilt into line with it.
 You need Node.js and npm.
 
 ```sh
-npm ci           # install three.js and esbuild
-npm run build    # bundle mirrors.js into dist/mirrors.min.js
+npm ci           # install three.js, esbuild, and yaml
+npm run build    # write dist/chat.json from chat.yaml, and bundle mirrors.js into dist/mirrors.min.js
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
@@ -31,7 +32,14 @@ Then open <http://127.0.0.1:8000/>.
 Serve the folder over HTTP rather than opening `index.html` directly: browsers refuse to load module scripts from
 `file://` URLs, so the mirror wall would not appear. Any static file server works in place of Python's.
 
-After changing `mirrors.js`, run `npm run build` again and reload. Changes to `index.html` only need a reload.
+After changing `mirrors.js` or `chat.yaml`, run `npm run build` again and reload. Changes to `index.html` only need a reload.
+
+## Edit the chat
+
+The chat's topics and answers are in `chat.yaml`; the notes at the top of that file explain how questions are matched.
+After editing, run `npm run build`: it checks the file and stops with the line and the problem if something is wrong
+(bad indentation, a missing answer, or punctuation in a pattern), so a broken file never reaches the site.
+CI runs the same check when it builds the image.
 
 ## Run it in a container
 

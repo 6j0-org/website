@@ -87,6 +87,9 @@
     }
     .grain {
       z-index: 2;
+      /* Larger than the screen, so its jitter never uncovers a strip at the edges
+         (which made the border flicker). */
+      inset: -6%;
       opacity: 0.09;
       background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
       animation: grain 0.8s steps(4) infinite;
@@ -193,6 +196,103 @@
       padding-left: 0.6em; /* balance the trailing letter-spacing */
     }
 
+    /* The chat: a short log above a prompt that is just a blinking underscore. Its
+       height is fixed so the logo never moves as the log grows; old lines
+       scroll up out of a fade at the top. */
+    .chat {
+      margin-top: 2.2rem;
+      width: min(34rem, 90vw);
+      height: 13.5em;
+      padding: 1em 1.25em;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+      font-size: clamp(0.78rem, 1.8vw, 0.92rem);
+      line-height: 1.6;
+      text-align: left;
+      position: relative;
+      isolation: isolate;
+      color: rgba(235, 235, 235, 0.88);
+      pointer-events: auto;
+      animation: fadein 1s ease-out 2.6s both;
+    }
+    /* A smoked-glass panel behind the chat so the mirrors don't fight the
+       text. It fades in once the visitor starts typing (.typing, set by JS). */
+    .chat::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: rgba(5, 5, 5, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      border-radius: 6px;
+      -webkit-backdrop-filter: blur(6px);
+      backdrop-filter: blur(6px);
+      opacity: 0;
+      transition: opacity 0.6s ease-out;
+    }
+    .chat.typing::before { opacity: 1; }
+    .chat-log {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+      /* Fade the top edge while there is more to scroll up to. */
+      -webkit-mask-image: linear-gradient(to bottom, transparent, #000 3.2em);
+      mask-image: linear-gradient(to bottom, transparent, #000 3.2em);
+    }
+    .chat-log.at-top { -webkit-mask-image: none; mask-image: none; }
+    /* Short logs sit at the bottom, next to the prompt. (justify-content:
+       flex-end would do that too, but makes the overflow unscrollable.) */
+    .chat-log > :first-child { margin-top: auto; }
+    .chat-log .q { color: rgba(255, 255, 255, 0.42); margin-top: 0.7em; }
+    .chat-log .a { text-shadow: 0 0 10px rgba(255, 255, 255, 0.15); white-space: pre-wrap; }
+    .chat-log .a a {
+      color: inherit;
+      text-decoration: underline;
+      text-decoration-color: rgba(235, 235, 235, 0.4);
+      text-underline-offset: 0.2em;
+    }
+    .chat-log .a a:hover, .chat-log .a a:focus-visible { text-decoration-color: currentColor; outline: none; }
+
+    .prompt {
+      position: relative;
+      margin-top: 0.7em;
+      cursor: text;
+    }
+    .prompt .field { position: relative; display: block; }
+    /* The real input sits on top, invisible, so typing, pasting, selection,
+       and mobile keyboards all behave normally; .echo draws what it holds. */
+    .prompt input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: transparent;
+      caret-color: transparent;
+      font: inherit;
+      letter-spacing: inherit;
+      text-align: center;
+    }
+    .prompt input::selection { background: rgba(255, 255, 255, 0.25); }
+    .echo { white-space: pre; overflow: hidden; display: block; pointer-events: none; }
+    /* An underscore under the character at the caret (a space at the end). */
+    .cursor {
+      background: linear-gradient(rgba(240, 240, 240, 0.9), rgba(240, 240, 240, 0.9)) left bottom / 100% 0.14em no-repeat;
+      animation: blink 1.05s steps(1) infinite;
+    }
+    @keyframes blink { 50% { background-size: 0 0; } }
+    @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -217,6 +317,16 @@
       <span class="title1" aria-hidden="true">6j0.</span><span class="title2" aria-hidden="true">6jo</span>
     </h1>
     <p class="spoken" id="spoken" data-text="six jay zero dot org">six jay zero dot org</p>
+    <section class="chat" aria-label="Ask a question">
+      <div class="chat-log" id="chat-log" aria-live="polite"></div>
+      <form class="prompt" id="prompt" autocomplete="off">
+        <span class="field">
+          <span class="echo" id="echo" aria-hidden="true"></span>
+          <input id="ask" type="text" maxlength="120" spellcheck="false" autocapitalize="off"
+                 enterkeyhint="send" aria-label="Ask a question" />
+        </span>
+      </form>
+    </section>
   </main>
 
   <script type="module" src="dist/mirrors.min.js"></script>
@@ -244,6 +354,152 @@
     const spoken = document.getElementById("spoken");
     spoken.textContent = "";
     decrypt(spoken, spoken.dataset.text, 1400);
+
+    /* ---------- Chat ---------- */
+    // A plain keyword bot, no AI. Its topics and answers live in chat.yaml,
+    // which the build checks and turns into dist/chat.json; see the notes at
+    // the top of chat.yaml for how matching works.
+    let chat = { topics: [], fallback: ["The mirrors are quiet right now."] };
+    fetch("dist/chat.json")
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((data) => { chat = data; })
+      .catch(() => {});
+    const pick = (list) => list[(Math.random() * list.length) | 0];
+
+    function normalize(text) {
+      return text
+        .toLowerCase()
+        .replace(/['’]/g, "")
+        .replace(/\b(whats)\b/g, "what is")
+        .replace(/\b(whos)\b/g, "who is")
+        .replace(/\b(hows)\b/g, "how is")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+    }
+
+    function reply(text) {
+      const words = new Set(normalize(text).split(" "));
+      let best = null, bestScore = 0;
+      for (const topic of chat.topics) {
+        for (const pattern of topic.match) {
+          const ok = pattern.every((alts) => alts.split("|").some((w) => words.has(w)));
+          if (ok && pattern.length > bestScore) { best = topic; bestScore = pattern.length; }
+        }
+      }
+      return pick(best ? best.answer : chat.fallback)
+        .replaceAll("{time}", new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
+        .replaceAll("{date}", new Date().toLocaleDateString([], { weekday: "long", year: "numeric", month: "long", day: "numeric" }));
+    }
+
+    // Splits an answer into plain text and [text](url) links.
+    function parseLinks(answer) {
+      const parts = [];
+      const re = /\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g;
+      let last = 0, m;
+      while ((m = re.exec(answer))) {
+        if (m.index > last) parts.push({ text: answer.slice(last, m.index) });
+        parts.push({ text: m[1], href: m[2] });
+        last = re.lastIndex;
+      }
+      if (last < answer.length) parts.push({ text: answer.slice(last) });
+      return parts;
+    }
+
+    // Puts the finished answer in el, with its links.
+    function render(el, parts) {
+      el.textContent = "";
+      for (const part of parts) {
+        if (!part.href) { el.append(part.text); continue; }
+        const a = document.createElement("a");
+        a.href = part.href;
+        a.textContent = part.text;
+        if (!part.href.startsWith("mailto:")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+        el.append(a);
+      }
+    }
+
+    // Types the answer out left to right with a short scrambled tail, then
+    // swaps in the finished version so links become clickable.
+    function typeOut(el, answer) {
+      const parts = parseLinks(answer);
+      const text = parts.map((p) => p.text).join("");
+      if (reduced) { render(el, parts); return; }
+      let shown = 0;
+      (function tick() {
+        shown += 2;
+        let out = text.slice(0, shown);
+        for (let i = shown; i < Math.min(text.length, shown + 4); i++) {
+          out += text[i] === " " ? " " : glyphs[(Math.random() * glyphs.length) | 0];
+        }
+        el.textContent = out;
+        if (shown < text.length) setTimeout(tick, 18);
+        else render(el, parts);
+      })();
+    }
+
+    const log = document.getElementById("chat-log");
+    const form = document.getElementById("prompt");
+    const input = document.getElementById("ask");
+    const echo = document.getElementById("echo");
+
+    // Draws the input's text with an underscore cursor at the caret.
+    function drawEcho() {
+      const v = input.value;
+      const at = input.selectionStart ?? v.length;
+      echo.textContent = "";
+      echo.append(document.createTextNode(v.slice(0, at)));
+      const cur = document.createElement("span");
+      cur.className = "cursor";
+      cur.textContent = v[at] ?? " ";
+      echo.append(cur);
+      echo.append(document.createTextNode(v.slice(at + 1)));
+    }
+    for (const ev of ["input", "keyup", "click", "select", "focus", "blur"]) input.addEventListener(ev, drawEcho);
+    // Show the chat's panel once the visitor starts typing.
+    const chatBox = document.querySelector(".chat");
+    input.addEventListener("input", () => chatBox.classList.add("typing"), { once: true });
+    document.addEventListener("selectionchange", () => { if (document.activeElement === input) drawEcho(); });
+    drawEcho();
+
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const q = input.value.trim();
+      input.value = "";
+      drawEcho();
+      if (!q) return;
+      if (normalize(q) === "clear") { log.textContent = ""; return; }
+      const qEl = document.createElement("div");
+      qEl.className = "q";
+      qEl.textContent = q;
+      const aEl = document.createElement("div");
+      aEl.className = "a";
+      log.append(qEl, aEl);
+      while (log.children.length > 100) log.firstElementChild.remove();
+      stick = true;
+      typeOut(aEl, reply(q));
+    });
+
+    // The log scrolls. It follows new lines as they type out, unless the
+    // visitor has scrolled up to read something, until they scroll back down.
+    let stick = true;
+    const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 4;
+    const edges = () => log.classList.toggle("at-top", log.scrollTop < 2);
+    log.addEventListener("scroll", () => { stick = atBottom(); edges(); });
+    new MutationObserver(() => {
+      if (stick) log.scrollTop = log.scrollHeight;
+      edges();
+    }).observe(log, { childList: true, subtree: true, characterData: true });
+    edges();
+
+    // Start typing from anywhere: a printable key, or a click on the page, focuses the prompt.
+    document.addEventListener("keydown", (ev) => {
+      if (document.activeElement !== input && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        input.focus();
+      }
+    });
+    document.addEventListener("click", (ev) => {
+      if (!ev.target.closest("a") && !getSelection().toString()) input.focus();
+    });
 
     /* ---------- Occasional logo glitch ---------- */
     const logo = document.getElementById("logo");

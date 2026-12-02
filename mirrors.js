@@ -1,61 +1,57 @@
-// The 6j0.org background: a wall of 3D mirror facets.
+// The 6j0.org background: a wall of 3D mirror facets that reflect the page.
 //
 // A grid of points drifts slowly around their homes and bobs in depth; each
-// triangle of neighbouring points is a flat, polished-metal mirror. A cube
-// camera at the wall captures what the mirrors face (a dark, slowly shifting
-// sky and a copy of the logo floating in front of the wall) into a reflection
-// map every frame, so a facet shows a mirrored piece of the logo when it tilts
-// into line with it. The visible logo stays the crisp HTML text; its 3D copy
-// is on a layer only the cube camera renders.
+// triangle of neighbouring points is a flat mirror. Everything in front of the
+// wall (the logo, the tagline, and the chat, as they are on screen right now)
+// is redrawn into an offscreen canvas that hangs in front of the wall. The
+// mirror shader traces each pixel's reflected ray: where it meets that canvas
+// it shows what is drawn there, and elsewhere a dark sky computed from the
+// ray's direction. So facets that tilt into line show sharp, mirror-reversed
+// pieces of the page, with true mirror parallax. The visible page stays the
+// crisp HTML; the canvas copy exists only in reflections.
 //
 // Bundled with esbuild (npm run build) into dist/mirrors.min.js.
 
 import {
+  ACESFilmicToneMapping,
   AdditiveBlending,
-  BackSide,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   Color,
-  CubeCamera,
-  DoubleSide,
-  HalfFloatType,
   LineBasicMaterial,
   LineSegments,
   Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
   PerspectiveCamera,
-  PlaneGeometry,
-  PointLight,
   Points,
   PointsMaterial,
-  ACESFilmicToneMapping,
   Scene,
   ShaderMaterial,
-  SphereGeometry,
   SRGBColorSpace,
-  WebGLCubeRenderTarget,
+  Vector2,
+  Vector3,
   WebGLRenderer,
 } from "three";
 
-const LOGO_LAYER = 1; // seen by the cube camera only
 const CAM_Z = 10;
 const FOV = 45;
-const LOGO_Z = 4; // how far in front of the wall the logo's copy floats
+const COPY_Z = 4; // how far in front of the wall the page's copy hangs
+const REFLECT_SCALE = 1.5; // the copy's reflection in a flat wall, relative to the page
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 // Plain silver mirrors by default, so the only colour is the logo and its
 // reflections. ?tint brings back the coloured sky and tinted mirrors.
 const tinted = new URLSearchParams(location.search).has("tint");
 const canvas = document.getElementById("field");
+const main = document.querySelector("main");
 const logoEl = document.getElementById("logo");
+const chatEl = document.querySelector(".chat");
 
 let renderer;
 try {
   renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
 } catch (e) {
-  // No WebGL: hide the canvas and let the CSS aurora carry the background.
+  // No WebGL: hide the canvas and let the CSS fallback carry the background.
   canvas.style.display = "none";
   throw e;
 }
@@ -70,127 +66,218 @@ scene.background = new Color(tinted ? 0x05030c : 0x050505);
 const camera = new PerspectiveCamera(FOV, 1, 0.1, 100);
 camera.position.set(0, 0, CAM_Z);
 
-/* ---------- What the mirrors see ---------- */
+function visibleSize() {
+  const h = 2 * CAM_Z * Math.tan((FOV * Math.PI) / 360);
+  return { w: h * camera.aspect, h };
+}
 
-// A big inside-out sphere: a dark sky with slowly orbiting glows (faint grey,
-// so the mirrors sit near black, or coloured with ?tint), drawn in a shader so
-// it costs nothing to animate.
-const skyMat = new ShaderMaterial({
-  side: BackSide,
-  depthWrite: false,
-  uniforms: { uTime: { value: 0 }, uTint: { value: tinted ? 1 : 0 } },
-  vertexShader: /* glsl */ `
-    varying vec3 vDir;
-    void main() {
-      vDir = normalize(position);
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform float uTime;
-    uniform float uTint;
-    varying vec3 vDir;
-    vec3 glow(vec3 d, vec3 dir, vec3 col, float tight) {
-      return col * pow(max(dot(d, normalize(dir)), 0.0), tight);
-    }
-    void main() {
-      vec3 d = normalize(vDir);
-      float t = uTime * 0.07;
-      // Each glow's colour, or a faint grey without ?tint so the facets sit near
-      // black and the logo's reflections stand out.
-      vec3 c1 = mix(vec3(0.1), vec3(0.0, 0.9, 1.0), uTint);
-      vec3 c2 = mix(vec3(0.07), vec3(0.48, 0.18, 0.97), uTint);
-      vec3 c3 = mix(vec3(0.08), vec3(0.95, 0.03, 0.64), uTint);
-      vec3 c4 = mix(vec3(0.12), vec3(0.24, 1.0, 0.71), uTint);
-      vec3 c = mix(vec3(0.004), vec3(0.012, 0.008, 0.03), uTint);
-      c += glow(d, vec3(sin(t), cos(t * 0.8), 0.6), c1, 6.0) * 0.55;
-      c += glow(d, vec3(cos(t * 1.1 + 2.0), sin(t * 0.7), 0.4), c2, 5.0) * 0.6;
-      c += glow(d, vec3(sin(t * 0.9 + 4.0), sin(t * 1.3 + 1.0), 0.8), c3, 7.0) * 0.5;
-      c += glow(d, vec3(cos(t * 0.6 + 5.0), cos(t + 3.0), -0.5), c4, 8.0) * 0.35;
-      gl_FragColor = vec4(c, 1.0);
-    }
-  `,
-});
-const sky = new Mesh(new SphereGeometry(40, 48, 24), skyMat);
-scene.add(sky);
+/* ---------- The page's copy ---------- */
 
-// The logo's copy, drawn to a canvas with the page's font and gradient.
-async function makeLogoTexture() {
-  try {
-    await document.fonts.load('400 200px "Montserrat Alternates"');
-  } catch (e) {
-    /* fall back to whatever the browser has */
+const copy = document.createElement("canvas");
+const cctx = copy.getContext("2d");
+let copyTex = null;
+let copyScale = 1;
+let copyDirty = true;
+const logEl = document.getElementById("chat-log");
+logEl.addEventListener("scroll", () => { copyDirty = true; }, { passive: true });
+
+const fontOf = (cs) => `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+const range = document.createRange();
+
+// Draws every word under `root` where it sits on screen, in its own font and colour.
+function drawText(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const cs = getComputedStyle(node.parentElement);
+    cctx.font = fontOf(cs);
+    cctx.fillStyle = cs.color;
+    cctx.letterSpacing = cs.letterSpacing === "normal" ? "0px" : cs.letterSpacing;
+    for (const m of node.data.matchAll(/\S+/g)) {
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      const r = range.getClientRects()[0];
+      if (r) cctx.fillText(m[0], r.left, r.top + r.height / 2);
+    }
   }
-  const c = document.createElement("canvas");
-  c.width = 2048;
-  c.height = 640;
-  const g = c.getContext("2d");
-  g.font = '400 300px "Montserrat Alternates", sans-serif';
-  g.textBaseline = "alphabetic";
-  const w1 = g.measureText("6j0.").width;
-  const w2 = g.measureText("6jo").width;
-  const total = w1 + w2;
-  const x0 = (c.width - total) / 2;
-  const base = 400;
+}
 
-  const grad = g.createLinearGradient(x0, 0, x0 + total, 0);
+function drawCopy(now) {
+  cctx.setTransform(1, 0, 0, 1, 0, 0);
+  cctx.clearRect(0, 0, copy.width, copy.height);
+  cctx.setTransform(copyScale, 0, 0, copyScale, 0, 0);
+  cctx.textBaseline = "middle";
+  cctx.textAlign = "left";
+
+  // The logo, with its glow and gradient, fading in as the page's does.
+  const t1 = logoEl.querySelector(":scope > .title1");
+  const t2 = logoEl.querySelector(":scope > .title2");
+  const lr = logoEl.getBoundingClientRect();
+  const r1 = t1.getBoundingClientRect();
+  const r2 = t2.getBoundingClientRect();
+  cctx.globalAlpha = parseFloat(getComputedStyle(logoEl).opacity) || 0;
+
+  const gx = lr.left + lr.width / 2;
+  const gy = lr.top + lr.height / 2;
+  const glow = cctx.createRadialGradient(gx, gy, 0, gx, gy, lr.width * 0.6);
+  glow.addColorStop(0, "rgba(123, 47, 247, 0.12)");
+  glow.addColorStop(1, "rgba(123, 47, 247, 0)");
+  cctx.fillStyle = glow;
+  cctx.fillRect(lr.left - lr.width * 0.2, lr.top - lr.height, lr.width * 1.4, lr.height * 3);
+
+  const grad = cctx.createLinearGradient(r1.left, 0, r2.right, 0);
   grad.addColorStop(0, "#00e5ff");
   grad.addColorStop(0.35, "#7b2ff7");
   grad.addColorStop(0.6, "#f107a3");
   grad.addColorStop(0.85, "#3dffb5");
   grad.addColorStop(1, "#00e5ff");
-  g.fillStyle = grad;
-  g.shadowColor = "rgba(160, 120, 255, 0.9)";
-  g.shadowBlur = 40;
+  cctx.font = fontOf(getComputedStyle(t1));
+  cctx.letterSpacing = "0px";
+  cctx.fillStyle = grad;
+  cctx.shadowColor = "rgba(160, 120, 255, 0.8)";
+  cctx.shadowBlur = 16;
+  cctx.fillText(t1.textContent, r1.left, r1.top + r1.height / 2);
+  // "6jo" is turned 180 degrees about its own centre, as on the page.
+  cctx.save();
+  cctx.translate(r2.left + r2.width / 2, r2.top + r2.height / 2);
+  cctx.rotate(Math.PI);
+  cctx.textAlign = "center";
+  cctx.fillText(t2.textContent, 0, 0);
+  cctx.restore();
+  cctx.shadowBlur = 0;
 
-  g.fillText("6j0.", x0, base);
-  // "6jo" turned 180 degrees about its own centre, as on the page.
-  const cx = x0 + w1 + w2 / 2;
-  const cy = base - 105; // roughly the x-height middle
-  g.save();
-  g.translate(cx, cy);
-  g.rotate(Math.PI);
-  g.fillText("6jo", -w2 / 2, base - cy);
-  g.restore();
+  // The tagline and the chat, each at its own current opacity.
+  cctx.globalAlpha = 1;
+  drawText(document.getElementById("spoken"));
+  cctx.globalAlpha = parseFloat(getComputedStyle(chatEl).opacity) || 0;
+  // Only the part of the log that is scrolled into view.
+  const lr2 = logEl.getBoundingClientRect();
+  cctx.save();
+  cctx.beginPath();
+  cctx.rect(lr2.left, lr2.top, lr2.width, lr2.height);
+  cctx.clip();
+  drawText(logEl);
+  cctx.restore();
+  drawText(document.getElementById("echo"));
 
-  const tex = new CanvasTexture(c);
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  // The blinking underscore, in step with the page's 1.05 s blink.
+  const cur = document.querySelector("#echo .cursor");
+  if (cur && Math.floor(now / 525) % 2 === 0) {
+    const r = cur.getBoundingClientRect();
+    const cs = getComputedStyle(cur);
+    const thick = parseFloat(cs.fontSize) * 0.14;
+    cctx.fillStyle = "rgba(240, 240, 240, 0.9)";
+    cctx.fillRect(r.left, r.bottom - thick, r.width, thick);
+  }
+  cctx.globalAlpha = 1;
 }
 
-const logoMat = new MeshBasicMaterial({
-  transparent: true,
-  side: DoubleSide,
-  depthWrite: false,
-  blending: AdditiveBlending,
-  color: new Color(1.6, 1.6, 1.6), // a little over 1 so it reads brightly in the mirrors
-});
-const logoPlane = new Mesh(new PlaneGeometry(1, 640 / 2048), logoMat);
-logoPlane.position.z = LOGO_Z;
-logoPlane.layers.set(LOGO_LAYER);
-scene.add(logoPlane);
-makeLogoTexture().then((tex) => {
-  logoMat.map = tex;
-  logoMat.needsUpdate = true;
-});
+function sizeCopy() {
+  copyScale = Math.min(2, window.devicePixelRatio || 1, 2048 / window.innerWidth, 2048 / window.innerHeight);
+  copy.width = Math.round(window.innerWidth * copyScale);
+  copy.height = Math.round(window.innerHeight * copyScale);
+  if (copyTex) copyTex.dispose();
+  copyTex = new CanvasTexture(copy);
+  copyTex.colorSpace = SRGBColorSpace;
+  copyTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  copyDirty = true;
+}
 
-const cubeRT = new WebGLCubeRenderTarget(512, { type: HalfFloatType });
-const cubeCam = new CubeCamera(0.1, 100, cubeRT);
-cubeCam.children.forEach((c) => c.layers.enable(LOGO_LAYER));
-cubeCam.position.set(0, 0, 0);
-scene.add(cubeCam);
+// Redraw the copy when the page's text changes (typing, answers, the tagline's
+// decryption) and on every blink of the cursor.
+new MutationObserver(() => {
+  copyDirty = true;
+  if (reduced) requestAnimationFrame(() => render(40000));
+}).observe(main, { subtree: true, childList: true, characterData: true, attributes: true });
 
 /* ---------- The mirror wall ---------- */
 
-const mirrorMat = new MeshStandardMaterial({
-  color: 0xffffff,
-  metalness: 1,
-  roughness: 0.02,
-  envMap: cubeRT.texture,
-  envMapIntensity: 1.1,
-  flatShading: true,
+// The sky the mirrors reflect: dark, with slowly orbiting glows (faint grey,
+// so the facets sit near black, or coloured with ?tint). A function of the
+// reflected ray's direction, so it costs nothing to animate.
+const SKY_GLSL = /* glsl */ `
+  vec3 glow(vec3 d, vec3 dir, vec3 col, float tight) {
+    return col * pow(max(dot(d, normalize(dir)), 0.0), tight);
+  }
+  vec3 sky(vec3 d, float time, float tint) {
+    float t = time * 0.07;
+    vec3 c1 = mix(vec3(0.1), vec3(0.0, 0.9, 1.0), tint);
+    vec3 c2 = mix(vec3(0.07), vec3(0.48, 0.18, 0.97), tint);
+    vec3 c3 = mix(vec3(0.08), vec3(0.95, 0.03, 0.64), tint);
+    vec3 c4 = mix(vec3(0.12), vec3(0.24, 1.0, 0.71), tint);
+    vec3 c = mix(vec3(0.004), vec3(0.012, 0.008, 0.03), tint);
+    c += glow(d, vec3(sin(t), cos(t * 0.8), 0.6), c1, 6.0) * 0.55;
+    c += glow(d, vec3(cos(t * 1.1 + 2.0), sin(t * 0.7), 0.4), c2, 5.0) * 0.6;
+    c += glow(d, vec3(sin(t * 0.9 + 4.0), sin(t * 1.3 + 1.0), 0.8), c3, 7.0) * 0.5;
+    c += glow(d, vec3(cos(t * 0.6 + 5.0), cos(t + 3.0), -0.5), c4, 8.0) * 0.35;
+    return c;
+  }
+`;
+
+const mirrorMat = new ShaderMaterial({
   vertexColors: true,
+  uniforms: {
+    uTime: { value: 0 },
+    uTint: { value: tinted ? 1 : 0 },
+    uCopy: { value: null },
+    uCopyCenter: { value: new Vector3(0, 0, COPY_Z) },
+    uCopyHalf: { value: new Vector2(1, 1) },
+    uLight: { value: new Vector3(0, 0, 3) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec3 vWorld;
+    varying vec3 vTint;
+    void main() {
+      vec4 world = modelMatrix * vec4(position, 1.0);
+      vWorld = world.xyz;
+      vTint = color;
+      gl_Position = projectionMatrix * viewMatrix * world;
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform float uTime;
+    uniform float uTint;
+    uniform sampler2D uCopy;
+    uniform vec3 uCopyCenter;
+    uniform vec2 uCopyHalf;
+    uniform vec3 uLight;
+    varying vec3 vWorld;
+    varying vec3 vTint;
+    ${SKY_GLSL}
+    void main() {
+      // Flat facets: the normal comes from the triangle's own slope.
+      vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+      vec3 toEye = cameraPosition - vWorld;
+      if (dot(n, toEye) < 0.0) n = -n;
+      vec3 v = normalize(-toEye);
+      vec3 r = reflect(v, n);
+
+      // Untinted, the sky is kept very dim so the facets sit near black and
+      // the real logo is the brightest thing on the page.
+      vec3 col = sky(r, uTime, uTint) * mix(0.25, 1.0, uTint);
+
+      // Follow the reflected ray to the copy's plane and sample the page there.
+      // x is flipped so the reflection reads mirror-reversed.
+      float t = (uCopyCenter.z - vWorld.z) / max(r.z, 1e-4);
+      vec2 q = vWorld.xy + r.xy * t;
+      vec2 uv = (q - uCopyCenter.xy) / (2.0 * uCopyHalf) + 0.5;
+      uv.x = 1.0 - uv.x;
+      vec4 page = texture2D(uCopy, uv);
+      float inside = step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
+      // Reflections are a smoked, much darker copy of the page, so the real
+      // logo and chat always read brighter than anything in the mirrors.
+      col += page.rgb * page.a * 0.1 * inside * step(0.0, r.z);
+
+      // Glints from the light that follows the cursor: a tight core and a soft halo.
+      vec3 l = normalize(uLight - vWorld);
+      vec3 h = normalize(l - v);
+      float nh = max(dot(n, h), 0.0);
+      col += vec3(pow(nh, 900.0) * 2.0 + pow(nh, 60.0) * 0.05);
+
+      gl_FragColor = vec4(col * 0.92 * vTint, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `,
 });
 
 const edgeMat = new LineBasicMaterial({ color: tinted ? 0xbfe2ff : 0xd8d8d8, transparent: true, opacity: 0.14 });
@@ -209,18 +296,15 @@ let wall, edges, dots;
 let spacing = 1;
 
 // Tints so neighbouring mirrors are not all identical silver (?tint only).
-const tints = !tinted ? [[1, 1, 1]] : [
-  [1.0, 1.0, 1.0],
-  [0.85, 0.95, 1.05],
-  [0.95, 0.85, 1.05],
-  [1.0, 0.9, 1.0],
-  [0.85, 1.0, 0.98],
-];
-
-function visibleSize() {
-  const h = 2 * CAM_Z * Math.tan((FOV * Math.PI) / 360);
-  return { w: h * camera.aspect, h };
-}
+const tints = !tinted
+  ? [[1, 1, 1]]
+  : [
+      [1.0, 1.0, 1.0],
+      [0.85, 0.95, 1.05],
+      [0.95, 0.85, 1.05],
+      [1.0, 0.9, 1.0],
+      [0.85, 1.0, 0.98],
+    ];
 
 function buildWall() {
   if (wall) {
@@ -277,7 +361,7 @@ function buildWall() {
     }
   }
 
-  // Non-indexed, so every facet has its own normal (flat mirrors).
+  // Non-indexed, so every facet is its own flat mirror.
   const g = new BufferGeometry();
   g.setAttribute("position", new BufferAttribute(new Float32Array(tris.length * 9), 3));
   g.setAttribute("color", new BufferAttribute(new Float32Array(tris.length * 9), 3));
@@ -333,7 +417,6 @@ function updateWall(t) {
   }
   wall.geometry.attributes.position.needsUpdate = true;
   wall.geometry.attributes.color.needsUpdate = true;
-  wall.geometry.computeVertexNormals();
   wall.geometry.computeBoundingSphere();
   edges.geometry.attributes.position.needsUpdate = true;
 
@@ -349,11 +432,8 @@ function updateWall(t) {
 
 /* ---------- Light and cursor ---------- */
 
-// A light that follows the cursor (or wanders on its own) puts moving glints on the mirrors.
-const light = new PointLight(0xffffff, 60, 0, 2);
-light.position.set(0, 0, 5);
-scene.add(light);
-
+// A light that follows the cursor (or wanders on its own) puts moving glints on
+// the mirrors; it is the uLight uniform in the mirror shader.
 const pointer = { x: 0, y: 0, active: false };
 window.addEventListener("pointermove", (ev) => {
   pointer.x = (ev.clientX / window.innerWidth) * 2 - 1;
@@ -366,21 +446,21 @@ document.addEventListener("mouseout", (ev) => {
 
 /* ---------- Layout ---------- */
 
-// Put the logo's copy where its reflection in a flat wall would sit behind the
-// HTML logo, but larger, so tilting mirrors scatter pieces of it around.
-function placeLogo() {
-  const r = logoEl.getBoundingClientRect();
+// Hang the copy so that, in a flat wall, its reflection is the page scaled by
+// REFLECT_SCALE about the middle of the content (logo to chat). In a flat
+// mirror at z = 0, a point at z = COPY_Z appears at depth -COPY_Z, so from the
+// camera it looks shrunk by CAM_Z / (CAM_Z + COPY_Z); the copy is scaled up by
+// the inverse to cancel that.
+function placeCopy() {
   const { w, h } = visibleSize();
-  const cx = ((r.left + r.width / 2) / window.innerWidth - 0.5) * w;
-  const cy = -((r.top + r.height / 2) / window.innerHeight - 0.5) * h;
-  const width = (r.width / window.innerWidth) * w;
-  // A facet at the wall reflects the direction (x, y, CAM_Z) back toward the
-  // viewer, which meets the plane z = LOGO_Z at (x, y) * LOGO_Z / CAM_Z.
-  const s = LOGO_Z / CAM_Z;
-  logoPlane.position.set(cx * s, cy * s, LOGO_Z);
-  // Negative x so the reflection reads mirror-reversed, as a real one would.
-  const k = width * s * 2.2;
-  logoPlane.scale.set(-k, k, k);
+  const lr = logoEl.getBoundingClientRect();
+  const cr = chatEl.getBoundingClientRect();
+  const midX = ((Math.min(lr.left, cr.left) + Math.max(lr.right, cr.right)) / 2 / window.innerWidth - 0.5) * w;
+  const midY = -((lr.top + cr.bottom) / 2 / window.innerHeight - 0.5) * h;
+  const s = (CAM_Z + COPY_Z) / CAM_Z;
+  const k = REFLECT_SCALE;
+  mirrorMat.uniforms.uCopyCenter.value.set(s * midX * (1 - k), s * midY * (1 - k), COPY_Z);
+  mirrorMat.uniforms.uCopyHalf.value.set((s * k * w) / 2, (s * k * h) / 2);
 }
 
 function resize() {
@@ -390,15 +470,17 @@ function resize() {
   camera.aspect = W / H;
   camera.updateProjectionMatrix();
   buildWall();
-  placeLogo();
+  sizeCopy();
+  placeCopy();
 }
 
 /* ---------- Loop ---------- */
 
 const lightTarget = { x: 0, y: 0 };
+let lastBlink = -1;
 function render(now) {
   const t = now / 1000;
-  skyMat.uniforms.uTime.value = t;
+  mirrorMat.uniforms.uTime.value = t;
   updateWall(t);
 
   const { w, h } = visibleSize();
@@ -406,19 +488,18 @@ function render(now) {
   const ty = pointer.active ? pointer.y * h * 0.5 : Math.sin(t * 0.17 + 1.3) * h * 0.35;
   lightTarget.x += (tx - lightTarget.x) * 0.05;
   lightTarget.y += (ty - lightTarget.y) * 0.05;
-  light.position.set(lightTarget.x, lightTarget.y, 3);
+  mirrorMat.uniforms.uLight.value.set(lightTarget.x, lightTarget.y, 3);
 
-  // A touch of parallax: the camera leans toward the cursor.
-  const px = pointer.active ? pointer.x : Math.sin(t * 0.05) * 0.3;
-  const py = pointer.active ? pointer.y : Math.cos(t * 0.04) * 0.2;
-  camera.position.x += (px * 0.8 - camera.position.x) * 0.03;
-  camera.position.y += (py * 0.5 - camera.position.y) * 0.03;
-  camera.lookAt(0, 0, 0);
-
-  // Capture what the mirrors face, without the mirrors themselves.
-  wall.visible = edges.visible = dots.visible = false;
-  cubeCam.update(renderer, scene);
-  wall.visible = edges.visible = dots.visible = true;
+  // The page fades and settles in over its first few seconds; follow it, then
+  // redraw only on changes and cursor blinks.
+  const blink = Math.floor(performance.now() / 525) % 2;
+  if (copyDirty || blink !== lastBlink || performance.now() < 6000) {
+    drawCopy(performance.now());
+    copyTex.needsUpdate = true;
+    copyDirty = false;
+    lastBlink = blink;
+  }
+  mirrorMat.uniforms.uCopy.value = copyTex;
 
   renderer.render(scene, camera);
 }
@@ -428,12 +509,14 @@ window.addEventListener("resize", () => {
   resize();
   if (reduced) render(40000);
 });
-document.fonts.ready.then(placeLogo);
+document.fonts.ready.then(() => {
+  placeCopy();
+  copyDirty = true;
+  if (reduced) render(40000);
+});
 
 if (reduced) {
   render(40000);
-  // The logo texture arrives asynchronously; draw once more when it has.
-  document.fonts.ready.then(() => setTimeout(() => render(40000), 100));
 } else {
   renderer.setAnimationLoop(render);
 }

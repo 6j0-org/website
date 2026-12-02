@@ -1,12 +1,13 @@
-# 6j0.org website: the static page in index.html (plus its font in fonts/ and the 3D background bundled from
-# mirrors.js), served by unprivileged nginx (uid 101) on port 8080.
+# 6j0.org website: the static page in index.html (plus its font in fonts/, the 3D background bundled from
+# mirrors.js, and the chat's answers from chat.yaml), served by unprivileged nginx (uid 101) on port 8080.
 
-# Bundle mirrors.js and the parts of three.js it uses into one minified file.
+# Check chat.yaml and turn it into dist/chat.json, and bundle mirrors.js and the parts of three.js it uses
+# into one minified file.
 FROM node:22-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY mirrors.js ./
+COPY build-chat.mjs chat.yaml mirrors.js ./
 RUN npm run build
 
 # nginx-unprivileged keeps its pid file and temp directories in /tmp, so with a read-only root filesystem
